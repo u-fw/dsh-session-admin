@@ -78,6 +78,8 @@ POST /session-admin/action    -> { action, ... }; returns message / skipped / er
 
 The new state comes back with the command, so the panel never has to re-fetch and can never show a stale table after a successful write.
 
+Both routes serve only the panel itself. They refuse a request that another web page sent, one addressed to a domain name instead of this machine, and a command that is not sent as `application/json`. If you open DSH through a host name of your own or through a proxy, list it in `DSH_SESSION_ADMIN_HOSTS` (comma-separated) and restart DSH; `localhost` and IP addresses always work. This is not a login: another program running as you can still call the routes.
+
 ### Removal is reversible
 
 This is the most important design decision in the plugin. DSH has no session-delete API, so deleting is a raw filesystem operation against an append-only log — irreversible, with no transaction to lean on. So the panel's delete does not delete:
@@ -173,7 +175,7 @@ Also:
 npm test
 ```
 
-68 tests, all synthetic fixtures, no real DSH home required. Every path that needs a Host service injects a fake `sessionQuery` / `sessionPersistence` / `workspaceRegistry`; the write path builds a fake DSH home in a temp directory and really moves files.
+78 tests, all synthetic fixtures, no real DSH home required. Every path that needs a Host service injects a fake `sessionQuery` / `sessionPersistence` / `workspaceRegistry`; the write path builds a fake DSH home in a temp directory and really moves files.
 
 They focus on the places that "look right, destroy data when run": the lossless-JSON boundary, lease release, restore-never-overwrites, attachment path containment, and the distinction between unknown and zero.
 
@@ -199,6 +201,7 @@ dsh-session-admin/
 ├── cordis.patch.yml      # one row: the host half
 ├── lib/
 │   ├── index.js          # entry: tool registration, argument validation, the two routes
+│   ├── guard.js          # who may call the two routes
 │   ├── gather.js         # the single read path (shared by the tool and the panel)
 │   ├── scan.js           # filesystem scanning (read-only)
 │   ├── audit.js          # join with session services, lineage annotation, reclaimability, leases
@@ -207,7 +210,7 @@ dsh-session-admin/
 │   ├── trash.js          # quarantine: same-volume rename, restore, empty
 │   ├── report.js         # text report rendering + lossless JSON sanitising
 │   └── client.js         # client half: main panel, sidebar icon, Settings page
-├── test/                 # scan / audit / report / args / full-path / write-path
+├── test/                 # scan / audit / report / args / full-path / write-path / routes
 └── tools/audit.mjs       # the same audit, runnable without DSH
 ```
 
