@@ -115,6 +115,30 @@ describe('restoreEntry', () => {
     assert.equal(existsSync(join(trashRoot(home), '2000-dd', 'sessions', '--proj--', 'sess-d')), true)
   })
 
+  it('refuses an entry id that points outside the trash', () => {
+    // A directory beside the trash that looks exactly like an entry.
+    put('planted/manifest.json', JSON.stringify({ sessions: [{ id: 'sess-planted', projectKey: '--proj--' }] }))
+    put('planted/sessions/--proj--/sess-planted/session.v4.jsonl.zstd', 'planted')
+    for (const id of ['../planted', '..', '.', '', '1000-aa/../../planted', '..\\planted']) {
+      const result = restoreEntry(home, id)
+      assert.equal(result.restored, 0, id)
+      assert.match(result.errors[0], /invalid trash entry id/)
+      if (id !== '') assert.match(emptyTrash(home, [id]).errors[0], /invalid trash entry id/)
+    }
+    assert.equal(existsSync(join(home, 'planted', 'manifest.json')), true)
+    assert.equal(existsSync(join(home, 'sessions', '--proj--', 'sess-planted')), false)
+  })
+
+  it('refuses a manifest whose session coordinates leave the store', () => {
+    put(`${TRASH_DIRNAME}/2000-zz/manifest.json`, JSON.stringify({ sessions: [{ id: '../../outside', projectKey: '--proj--' }, { id: 'ok', projectKey: '../..' }] }))
+    put(`${TRASH_DIRNAME}/2000-zz/outside/file`, 'x')
+    const result = restoreEntry(home, '2000-zz')
+    assert.equal(result.restored, 0)
+    assert.equal(result.errors.length, 2)
+    assert.equal(existsSync(join(home, 'outside')), false)
+    rmSync(join(trashRoot(home), '2000-zz'), { recursive: true, force: true })
+  })
+
   it('reports an unknown entry rather than throwing', () => {
     const result = restoreEntry(home, 'no-such-entry')
     assert.equal(result.restored, 0)
