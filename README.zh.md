@@ -77,6 +77,8 @@ POST /session-admin/action    -> { action, ... } 执行一条命令，返回 mes
 
 命令返回里直接带新状态，面板不必再取一次，因此不会出现"操作成功了但表格还是旧的"。
 
+两个路由只服务面板自己。别的网页发来的请求、发往某个域名而不是本机的请求、以及不是 `application/json` 的命令，一律拒绝。如果你用自己的主机名或反向代理打开 DSH，把它写进 `DSH_SESSION_ADMIN_HOSTS`（逗号分隔）并重启 DSH；`localhost` 和 IP 地址始终可用。这不是登录验证：以你的身份运行的其他程序仍然可以调用这两个路由。
+
 ### 删除是可逆的：回收站
 
 这是本插件最重要的设计决定。DSH 没有删除会话的 API，删除就是对一份追加式日志做裸文件操作——**不可逆，且没有事务可依靠**。所以面板里点"删除"不会删任何东西：
@@ -200,7 +202,7 @@ opt-in 的做法是在 `cordis.patch.yml` 里覆盖 `hmr`（该文件头明确�
 npm test
 ```
 
-68 个测试，全部是合成夹具，不依赖任何真实 DSH home：每条需要宿主服务的路径都注入假的 `sessionQuery` / `sessionPersistence` / `workspaceRegistry`，写路径则在临时目录里搭一个假的 DSH home 并真实移动文件。
+78 个测试，全部是合成夹具，不依赖任何真实 DSH home：每条需要宿主服务的路径都注入假的 `sessionQuery` / `sessionPersistence` / `workspaceRegistry`，写路径则在临时目录里搭一个假的 DSH home 并真实移动文件。
 
 重点覆盖那些「看起来对、跑起来会毁数据」的地方：无损 JSON 边界、租约释放、回收站的还原不覆盖、附件删除的路径包含性、以及未知值与零的区分。
 
@@ -226,6 +228,7 @@ dsh-session-admin/
 ├── cordis.patch.yml      # 唯一一行：宿主半边
 ├── lib/
 │   ├── index.js          # 插件入口：工具注册、参数校验、两条 HTTP 路由
+│   ├── guard.js          # 谁可以调用两个路由
 │   ├── gather.js         # 唯一的读取路径（工具与面板共用）
 │   ├── scan.js           # 文件系统侧扫描（只读）
 │   ├── audit.js          # 与会话服务 join、级联标注、可回收性判定、租约释放
