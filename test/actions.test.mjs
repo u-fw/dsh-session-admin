@@ -7,7 +7,7 @@
  * intended move happened, and that the unintended one did not.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -198,8 +198,9 @@ describe('collectAttachmentObjects', () => {
   it('deletes an object inside the store and counts its bytes', () => {
     const rel = `aa/${'aa'.padEnd(64, '0')}`
     put(`attachments/v1/objects/${rel}`, 'x'.repeat(40))
+    const snapshot = statSync(objectPath(rel))
     const result = collectAttachmentObjects({
-      attachments: { root: join(home, 'attachments', 'v1', 'objects'), candidatePaths: [objectPath(rel)] },
+      attachments: { root: join(home, 'attachments', 'v1', 'objects'), candidatePaths: [objectPath(rel)], candidateStats: [{ bytes: snapshot.size, mtimeMs: snapshot.mtimeMs }] },
     })
     assert.equal(result.deletedObjects, 1)
     assert.equal(result.deletedBytes, 40)
@@ -211,8 +212,9 @@ describe('collectAttachmentObjects', () => {
     // able to aim a delete at an arbitrary file.
     const outside = join(home, 'sessions', '--proj--', 'victim', 'session.v4.jsonl.zstd')
     put('sessions/--proj--/victim/session.v4.jsonl.zstd', 'precious')
+    const snapshot = statSync(outside)
     const result = collectAttachmentObjects({
-      attachments: { root: join(home, 'attachments', 'v1', 'objects'), candidatePaths: [outside] },
+      attachments: { root: join(home, 'attachments', 'v1', 'objects'), candidatePaths: [outside], candidateStats: [{ bytes: snapshot.size, mtimeMs: snapshot.mtimeMs }] },
     })
     assert.equal(result.deletedObjects, 0)
     assert.match(result.errors[0], /outside the attachment store/)
@@ -221,9 +223,26 @@ describe('collectAttachmentObjects', () => {
 
   it('treats an already-missing object as neither an error nor a deletion', () => {
     const result = collectAttachmentObjects({
-      attachments: { root: join(home, 'attachments', 'v1', 'objects'), candidatePaths: [objectPath(`bb/${'bb'.padEnd(64, '0')}`)] },
+      attachments: { root: join(home, 'attachments', 'v1', 'objects'), candidatePaths: [objectPath(`bb/${'bb'.padEnd(64, '0')}`)], candidateStats: [{ bytes: 0, mtimeMs: 0 }] },
     })
     assert.equal(result.deletedObjects, 0)
     assert.deepEqual(result.errors, [])
+  })
+
+  it('refuses an object replaced after the scan and a plan without snapshots', () => {
+    const rel = `cc/${'cc'.padEnd(64, '0')}`
+    put(`attachments/v1/objects/${rel}`, 'original')
+    const snapshot = statSync(objectPath(rel))
+    writeFileSync(objectPath(rel), 'updated after the scan')
+    const root = join(home, 'attachments', 'v1', 'objects')
+    const changed = collectAttachmentObjects({
+      attachments: { root, candidatePaths: [objectPath(rel)], candidateStats: [{ bytes: snapshot.size, mtimeMs: snapshot.mtimeMs }] },
+    })
+    assert.equal(changed.deletedObjects, 0)
+    assert.match(changed.errors[0], /changed since scan/u)
+    assert.equal(readFileSync(objectPath(rel), 'utf8'), 'updated after the scan')
+    const missing = collectAttachmentObjects({ attachments: { root, candidatePaths: [objectPath(rel)] } })
+    assert.match(missing.errors[0], /missing its scan snapshots/u)
+    assert.equal(existsSync(objectPath(rel)), true)
   })
 })

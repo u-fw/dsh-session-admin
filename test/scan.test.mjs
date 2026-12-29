@@ -126,6 +126,26 @@ describe('readWorkspaceState', () => {
       rmSync(broken, { recursive: true, force: true })
     }
   })
+
+  it('reads v3 workspace ids without inventing a path on the workspace record', () => {
+    const v3 = mkdtempSync(join(tmpdir(), 'dsh-session-admin-v3-'))
+    try {
+      mkdirSync(join(v3, 'storages'), { recursive: true })
+      writeFileSync(join(v3, 'storages', 'workspace.json'), JSON.stringify({
+        unit: { name: 'workspace', version: 3 },
+        global: { archivedSessionIds: ['s-2'], pinnedSessionIds: [] },
+        tables: { workspaces: { 'ws-a': { title: 'a', defaultEnvironmentId: 'e-1', sessionIds: ['s-1'] } }, environments: {} },
+      }))
+      const state = readWorkspaceState(v3)
+      assert.equal(state.ok, true)
+      assert.equal(state.version, 3)
+      assert.equal(state.workspaces[0].path, undefined)
+      assert.deepEqual(state.workspaces[0].sessionIds, ['s-1'])
+      assert.deepEqual(state.archivedIds, ['s-2'])
+    } finally {
+      rmSync(v3, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('scanAttachmentStore', () => {
@@ -160,6 +180,23 @@ describe('readFileIndexRefs', () => {
     assert.equal(index.records, 1)
     assert.deepEqual([...index.ids].sort(), [`sha256:${'ab'.padEnd(64, '0')}`, `sha256:${'cd'.padEnd(64, '0')}`])
   })
+
+  it('reports malformed file indexes instead of treating them as an empty reference set', () => {
+    const broken = mkdtempSync(join(tmpdir(), 'dsh-session-admin-index-'))
+    try {
+      mkdirSync(join(broken, 'llm-deepseek'), { recursive: true })
+      const file = join(broken, 'llm-deepseek', 'files-v3.json')
+      for (const invalid of ['{ bad json', '{}', JSON.stringify({ records: [{ unexpected: true }] })]) {
+        writeFileSync(file, invalid)
+        const index = readFileIndexRefs(broken)
+        assert.equal(index.ok, false)
+        assert.equal(typeof index.error, 'string')
+        assert.equal(index.ids.size, 0)
+      }
+    } finally {
+      rmSync(broken, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('collectAttachmentIds', () => {
@@ -171,5 +208,10 @@ describe('collectAttachmentIds', () => {
 
   it('ignores strings that are not attachment references', () => {
     assert.equal(collectAttachmentIds({ a: 'sha256:short', b: 'sha256:' + 'g'.repeat(64) }).size, 0)
+  })
+
+  it('retains references embedded inside a larger string', () => {
+    const id = `sha256:${'ab'.repeat(32)}`
+    assert.deepEqual([...collectAttachmentIds(`prefix:${id}:suffix`)], [id])
   })
 })

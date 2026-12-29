@@ -66,6 +66,27 @@ describe('buildAudit', () => {
     assert.equal(audit.corpus.unaccounted.bytes, 330)
   })
 
+  it('v3 accounts sessions by workspace id only, never by a matching cwd', () => {
+    const audit = buildAudit({
+      home: 'h',
+      scan: fixture({
+        workspace: {
+          ok: true, version: 3, archivedIds: [], pinnedIds: [],
+          workspaces: [{ id: 'ws-a', title: 'a', sessionIds: ['s1'] }],
+        },
+      }),
+      records: [
+        { header: { id: 's1', cwd: 'C:\\a' }, live: false },
+        { header: { id: 's2', cwd: 'C:\\a' }, live: false },
+        { header: { id: 's3', cwd: 'C:\\b' }, live: false },
+      ],
+      snapshots: [],
+      services: { sessionQuery: true, sessionPersistence: true },
+    })
+    assert.deepEqual(audit.divergences.unaccounted.sort(), ['s2', 's3'])
+    assert.deepEqual(audit.largest.find((s) => s.id === 's2').workspaceIds, [])
+  })
+
   it('excludes delegation children from the unaccounted count', () => {
     const audit = buildAudit({
       home: 'h',
@@ -267,5 +288,22 @@ describe('analyzeAttachments', () => {
     assert.equal(result.verified, false)
     assert.equal(result.candidates, 0)
     assert.deepEqual(result.candidatePaths, [])
+  })
+
+  it('blocks candidates after incomplete references and ignores malformed object names', () => {
+    const malformed = { ...object('dd', 80, 30), wellFormed: false }
+    const input = {
+      attachments: { root: 'C:\\attachments', objects: [object('aa', 10, 30), malformed], objectsBytes: 90 },
+      referenced: new Set(), indexRefs: new Set(), deep: true, now, graceMs: day,
+    }
+    const blocked = analyzeAttachments({ ...input, blocked: true })
+    assert.equal(blocked.verified, false)
+    assert.equal(blocked.candidates, 0)
+    assert.deepEqual(blocked.candidatePaths, [])
+    const checked = analyzeAttachments(input)
+    assert.equal(checked.verified, true)
+    assert.equal(checked.candidates, 1)
+    assert.match(checked.candidatePaths[0], /aa$/u)
+    assert.deepEqual(checked.candidateStats.map((entry) => entry.bytes), [10])
   })
 })

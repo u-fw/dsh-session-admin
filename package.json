@@ -4,6 +4,11 @@
   "description": "Audit and manage DeepSeek Harness session storage: real on-disk sizes, archived delegation subtrees, and reclaimable attachment blobs",
   "type": "module",
   "main": "lib/index.js",
+  "icon": "./icon.svg",
+  "meta": {
+    "title": "Session storage admin",
+    "description": "Audit session and attachment storage, inspect archived delegation subtrees, and review reclaimable files. Includes guarded archive, pin, recoverable trash and attachment cleanup actions."
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:in-process": "node --test --test-isolation=none test/*.test.mjs",
@@ -12,11 +17,15 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "locale",
+    "icon.svg",
     "test",
     "tools",
     "cordis.patch.yml",
@@ -47,6 +56,7 @@
   "author": "u-fw",
   "license": "MIT",
   "engines": {
+    "dsh": "^0.4.0-rc.1",
     "node": ">=22.15"
   },
   "dsh": {

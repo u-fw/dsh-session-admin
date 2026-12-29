@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session storage admin",
+    "description": "Audit session and attachment storage, inspect archived delegation subtrees, and review reclaimable files. Includes guarded archive, pin, recoverable trash and attachment cleanup actions. Session logs and caches are read locally; trash and attachment cleanup can permanently remove data."
+  }
+}

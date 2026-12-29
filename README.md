@@ -12,13 +12,14 @@ It ships as two halves. The host half registers the `session_admin` tool plus a 
 - What archived sessions really occupy (log + projection cache), and whether they are still alive.
 - **How many delegation children an archived session carries.** This is the finding that changes what "cleanup" means. Archiving does not touch a session's children, and a child normally has no workspace accounting of its own — it is reachable only through its parent. Removing the parent's log strands every descendant while the bytes stay on disk. On one real corpus **6 of 10 archived sessions carried children, 38 in total**, roughly doubling what "the archived sessions" actually occupy.
 - **What share of the corpus is delegation children.** Easy to mistake for orphaned work when only the filesystem is visible: on that same corpus **116 of 139 sessions were subagent children** (`origin: 'subagent'`, `delegationDepth: 1`), about **62% of log bytes**, against 23 top-level sessions.
-- Which sessions are genuinely unreachable from the sidebar — not in any workspace's `sessionIds`, whose `cwd` maps to no registered workspace, and **not** a delegation child.
+- Which sessions are genuinely unreachable from the sidebar — not in any workspace's `sessionIds` and **not** a delegation child. DSH 0.4 workspace v3 accounts membership by id only; its old cwd fallback is used only when reading a legacy registry.
 - Where the on-disk corpus and the live `sessionPersistence` / `workspaceRegistry` views disagree. Those disagreements are exactly where a cleanup goes wrong.
 - Which attachment objects nothing references any more, and how much that reclaims.
 
 ## Requirements
 
 - A DSH installation that provides `plugin_manager` (the desktop or web app), and a checkout of this repository.
+- DSH `^0.4.0-rc.1`, the version whose workspace v3 and lifecycle contract this release targets.
 - Node.js ≥ 22.15 for the standalone CLI and the tests. DSH supplies its own runtime for the plugin itself.
 - No runtime dependencies. The plugin uses only services on `ctx` and Node built-ins.
 
@@ -112,28 +113,16 @@ Quarantining, attachment reclamation, and emptying the trash each require an inl
 
 ## Development and reloading
 
-Short version: **HMR can hot-reload the host half, but only once module watching is opted in.** Out of the box a profile hot-reloads configuration and never code.
+DSH `0.4` can recompose an installed linked bundle through `plugin_manager` (`set_plugin`
+with the exact row id and `enabled: true`), which reloads changed plugin files without
+restarting the whole Desktop. Check the returned `application` and `nextStep`; do not
+assume a mere configuration change re-imports code. A reload takes effect on the next
+`apply`; unload must release resources through `ctx.effect`, as this plugin does.
 
-dsh-base ships `hmr.config.root: []` deliberately, with the comment "Profile configuration reloads by default; module roots are opt-in". `root: []` means no module file is watched, so Node's ESM-by-URL cache keeps every module at its first-loaded generation, and each host-half edit costs a restart. Disabling and re-enabling the plugin in **Settings → Plugins** is *not* a substitute — it re-runs `apply` on the generation already in memory.
-
-To opt in, override `hmr` in `cordis.patch.yml` (whose header says "Edit cordis.patch.yml, not this file"):
-
-```yaml
-- id: hmr
-  config:
-    base: file:///path/to/your/plugin-checkouts/
-    root:
-      - dsh-session-admin
-      - another-plugin-you-are-developing
-```
-
-`base` must be an absolute `file://` URL rather than a relative path, because this entry is declared inside the dsh-base bundle and its `baseUrl` is not your profile's. Keep `root` to the plugin checkouts you actually edit; pointing it at a whole workspace only adds watch noise.
-
-### Two traps worth knowing
-
-**HMR only reacts to changes it observed after it started watching.** Opening `root` does not re-import files that were already on disk — they generate no change event. Measured: after enabling `root`, editing only `lib/index.js` (adding a visible marker) made the marker appear while earlier edits to `lib/report.js` / `lib/audit.js` did *not* take effect. Forcing one change through each of those files made both apply.
-
-**A mixed generation is worse than no reload.** If a leaf module changes and then the entry module changes, the reload can leave you with a new entry paired with cached dependencies. For a plugin that moves files, that is not a state to debug in: if a leaf edit produces no behaviour change, assume the running code differs from disk and restart rather than keep investigating.
+For client changes, refresh the page after recomposition. Development-only automatic
+client reload additionally needs `pnpm run dev:web` in the DSH checkout. After a reload,
+exercise a read-only report first and verify that the result matches the code under
+test before attempting a write.
 
 ## Two hard constraints
 
@@ -159,12 +148,13 @@ Three write surfaces, each with its own precondition:
 | --- | --- | --- |
 | Archive / pin | Through `workspaceRegistry`, which validates session existence itself | Yes |
 | Quarantine | Per-session re-check of `live` and log existence; **refuses** rather than guesses when `sessionQuery` is unavailable | **Yes** (restorable) |
-| Attachment reclamation | Requires `deep` **and** `confirm`; path containment re-checked before each removal | No (but the object was unreferenced) |
+| Attachment reclamation | Requires `deep`, **verified** references and `confirm`. Re-checks containment, canonical object path, regular-file type and the scan's size/mtime before each removal | No (but the object was unreferenced) |
 | Empty trash | Requires `confirm` | No |
 
 Also:
 
 - Without a reference sweep there is **no candidate list at all** — "never looked" must not be expressible as "nothing references it".
+- A failed session read, malformed provider file index, or incomplete session/log scan marks the attachment plan unverified and blocks GC. A changed or noncanonical object is refused rather than deleted.
 - The three retention reasons are counted separately so an odd number can be traced to a rule: referenced by a surviving session / listed in the provider file index (expired or not) / inside the grace window.
 - A value that could not be read renders as unknown, never as `0`.
 - Every write reports what changed, how many bytes, and which entries were skipped and why.
@@ -175,7 +165,7 @@ Also:
 npm test
 ```
 
-78 tests, all synthetic fixtures, no real DSH home required. Every path that needs a Host service injects a fake `sessionQuery` / `sessionPersistence` / `workspaceRegistry`; the write path builds a fake DSH home in a temp directory and really moves files.
+85 tests, all synthetic fixtures, no real DSH home required. Every path that needs a Host service injects a fake `sessionQuery` / `sessionPersistence` / `workspaceRegistry`; write tests use a temporary DSH home. The suite covers workspace v3, incomplete reference scans, malformed file indexes, changed attachment snapshots, route guards and unload cleanup.
 
 They focus on the places that "look right, destroy data when run": the lossless-JSON boundary, lease release, restore-never-overwrites, attachment path containment, and the distinction between unknown and zero.
 
@@ -220,10 +210,10 @@ Zero runtime dependencies: only services on `ctx` and Node built-ins (`node:fs` 
 
 - **The report is a point-in-time snapshot of the filesystem and does not see DSH's internal write queue.** Write commands re-check `live`, but no such check can eliminate the window between check and move.
 - **The archive set in `workspace.json` is not exposed by any Service**, so it is read from the file directly. A corrupt registry reports `ok: false` with the reason rather than pretending nothing is archived.
-- **`Workspace.sessionIds` and the file's `sessionIds` can disagree**: the former is filtered through the canonical-cwd header index. The difference is listed on its own, because it is precisely the case where "delete what this workspace lists" deletes the wrong thing.
+- **`Workspace.sessionIds` and the stored `sessionIds` can disagree**: v3 returns only ids whose headers are indexed in the registry. It does not filter by cwd. The report names this `absent-from-projection`.
 - **The trash never expires on its own.** Quarantined sessions keep occupying disk until restored or emptied. That is intentional — automatic deletion would hide an irreversible operation.
 - Attachment reference scanning is O(total log bytes); a cold read of a large corpus takes seconds to tens of seconds.
-- Report and panel text are currently Chinese-only.
+- The management panel text is currently Chinese-only; plugin metadata is localized in English and Chinese.
 
 ## License
 
